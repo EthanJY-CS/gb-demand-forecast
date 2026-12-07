@@ -1,0 +1,15 @@
+# This file holds variable NAMES and dummy values only, never real secrets.
+
+# Reproducibility
+RANDOM_SEED=42
+
+# Paths (relative to the project root)
+DATA_DIR=data
+RESULTS_DIR=results
+
+# Experiment tracking
+MLFLOW_TRACKING_URI=./mlruns
+
+# External services: leave blank here, set real values in .env only
+API_KEY=
+DATABASE_URL=

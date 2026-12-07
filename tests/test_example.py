@@ -1,4 +1,4 @@
-from ds_project_template.example import add_two_numbers
+from gb_demand_forecast.example import add_two_numbers
 
 
 def test_add_two_numbers():

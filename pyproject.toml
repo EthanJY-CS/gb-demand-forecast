@@ -1,7 +1,7 @@
 [project]
-name = "ds-project-template"
+name = "gb-demand-forecast"
 version = "0.1.0"
-description = "Blank Data Science Project Template to Reuse"
+description = "A gb demand forecast on NESO data"
 readme = "README.md"
 authors = [
     { name = "Ethan Young", email = "78024243+EthanJY-CS@users.noreply.github.com" }

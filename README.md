@@ -1,23 +1,5 @@
-# This is the complete template for Data Science Projects
-## Template Guidance
-This template serves as the base data science project structure for any new starting project in data science, including all relevant file structure, reproducable environment builds, dependencies, and tests.
-
-## Install and setup guide - Starting a new project from this template
-
-1. On GitHub, click **Use this template** and create the new repo. Clone it using the SSH URL.
-2. Rename the package folder: `src/ds_project_template/` to `src/<new_name>/`
-   (lowercase, underscores, a valid Python name, for example `gb_demand_forecast`).
-3. Edit `pyproject.toml`:
-   - `name` (hyphens are fine, for example `gb-demand-forecast`) and `description`
-4. Update imports: replace `ds_project_template` with `<new_name>` in `tests/` and any code.
-5. Update the README file, updating the title and description, and delete this checklist section
-6. Run `uv sync`, then `make test` and `make lint`. Both must pass before you go further.
-7. Run `uv run pre-commit install` (hooks are local to each clone, so this is needed every time).
-8. Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
-9. Check nothing was missed: `grep -ri "ds_project_template\|ds-project-template" .` should return nothing
-   (ignore `.git` and `.venv`).
-10. Delete `example.py` and `tests/test_example.py` once you have real code and tests.
-11. Add project-specific dependencies with `uv add <package>` (see "Common additions").
+# gb-demand-forecast
+This project uses the data science project template as a base, and will be expanded on to suit the needs of this specific project.
 
 ## Folder Structure
 The folder structure is setup to include all the basic folders you would need for Data Science
