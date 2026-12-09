@@ -1,4 +1,7 @@
-.PHONY: test lint format
+.PHONY: test lint format data_module
+
+data_module:
+	uv run python src/gb_demand_forecast/data_module.py
 
 test:
 	uv run pytest -q
