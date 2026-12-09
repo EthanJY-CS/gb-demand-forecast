@@ -1,4 +1,8 @@
+import re
+
 import pandas as pd
+import pytest
+from pandas.testing import assert_frame_equal
 
 import gb_demand_forecast.data_module as dm
 
@@ -42,7 +46,7 @@ def test_spring_change():
     )  # Check if all timestamps are unique
     assert (
         timestamped_df["minutes_diff"].mean() == period_length
-    )  # Check if all utc are 30 minutes apart - If conisitant Max AND Min should be the same regardless, just like saying mean == 0.5
+    )  # Check if all utc are 30 minutes apart
 
 
 def test_autumn_change():
@@ -72,3 +76,103 @@ def test_summer_offset():
     ] == pd.to_datetime("2024-08-12 23:00:00").tz_localize(
         "UTC"
     )  # Check if period 1 is aligned to 23:00:00 UTC the previous day
+
+
+def test_validate():
+    # Test missing column validation
+    test_df = pd.DataFrame(
+        {
+            "SETTLEMENT_DATE": [""],
+            "SETTLEMENT_PERIOD": [0],
+            "ND": [0],
+            "TSD": [0],
+            "ts_utc": [""],
+        }
+    )
+    with pytest.raises(
+        dm.DataValidationError, match="The required columns are not present"
+    ):
+        assert dm.validate(test_df)
+    # Test Out-Of-Range Period
+    test_df = pd.DataFrame(
+        {
+            "SETTLEMENT_DATE": [""],
+            "SETTLEMENT_PERIOD": [99],
+            "ND": [0],
+            "TSD": [0],
+            "ts_utc": [""],
+            "ts_local": [""],
+        }
+    )
+    with pytest.raises(
+        dm.DataValidationError,
+        match="The DataFrame contains a Period outside of the expected range of 1-50",
+    ):
+        assert dm.validate(test_df)
+    # Test Out-Of-Range Period
+    test_df = pd.DataFrame(
+        {
+            "SETTLEMENT_DATE": ["2024-01-01", "2024-01-01", "2024-01-01"],
+            "SETTLEMENT_PERIOD": [1, 1, 2],
+            "ND": [0, 0, 0],
+            "TSD": [0, 0, 0],
+            "ts_utc": ["", "", ""],
+            "ts_local": ["", "", ""],
+        }
+    )
+    with pytest.raises(
+        dm.DataValidationError,
+        match=(re.escape("The DataFrame contains a duplicate (date, period) pairing")),
+    ):
+        assert dm.validate(test_df)
+    # Test unexpected number of Periods
+    test_df = pd.DataFrame(
+        {
+            "SETTLEMENT_DATE": ["2024-01-01", "2024-01-01", "2024-01-02"],
+            "SETTLEMENT_PERIOD": [1, 2, 1],
+            "ND": [0, 0, 0],
+            "TSD": [0, 0, 0],
+            "ts_utc": ["", "", ""],
+            "ts_local": ["", "", ""],
+        }
+    )
+    with pytest.raises(
+        dm.DataValidationError,
+        match=(
+            "The DataFrame contains a local day that has an incorrect number of periods as its length implies"
+        ),
+    ):
+        assert dm.validate(test_df)
+    # Test if ND has any null or negative
+    test_df = pd.DataFrame(
+        columns=[
+            "SETTLEMENT_DATE",
+            "SETTLEMENT_PERIOD",
+            "ND",
+            "TSD",
+            "ts_utc",
+            "ts_local",
+        ]
+    )
+    test_df["ts_local"] = pd.date_range(
+        start="2024-01-01", end="2024-01-01", periods=48
+    )
+    test_df["SETTLEMENT_PERIOD"] = test_df.index + 1
+    test_df["ND"] = None
+    with pytest.raises(
+        dm.DataValidationError,
+        match=("The DataFrame contains an ND value which is either Null or Negative"),
+    ):
+        assert dm.validate(test_df)
+    test_df["ND"] = -5
+    with pytest.raises(
+        dm.DataValidationError,
+        match=("The DataFrame contains an ND value which is either Null or Negative"),
+    ):
+        assert dm.validate(test_df)
+    # Test if valid df is returned and original df is immuted
+    test_df["ND"] = 5
+    expected_df = test_df.copy()
+    result = dm.validate(test_df)
+    assert_frame_equal(result, expected_df)
+    assert_frame_equal(test_df, result)
