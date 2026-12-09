@@ -176,3 +176,23 @@ def test_validate():
     result = dm.validate(test_df)
     assert_frame_equal(result, expected_df)
     assert_frame_equal(test_df, result)
+
+
+def test_daily_summary():
+    test_df = pd.DataFrame(
+        columns=[
+            "SETTLEMENT_DATE",
+            "SETTLEMENT_PERIOD",
+            "ND",
+            "TSD",
+            "ts_utc",
+            "ts_local",
+        ]
+    )
+    test_df["ts_local"] = pd.date_range(
+        start="2024-01-01", end="2024-01-02", periods=48
+    )
+    test_df["ND"] = 20000
+    result = dm.daily_summary(test_df)
+    assert test_df["ND"].sum() * 0.5 == pytest.approx(result["nd_energy_mwh"].sum())
+    assert len(test_df) == result["n_periods"].sum()

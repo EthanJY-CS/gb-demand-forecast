@@ -80,3 +80,18 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
         )
     else:
         return new_df
+
+
+def daily_summary(df: pd.DataFrame) -> pd.DataFrame:
+    new_df = df.copy()
+    new_df = new_df.groupby(pd.Grouper(key="ts_local", freq="D")).agg(
+        n_periods=("ND", "size"),
+        nd_mean_mw=("ND", "mean"),
+        nd_peak_mw=("ND", "max"),
+        nd_energy_mwh=("ND", "sum"),
+    )
+    new_df = new_df.assign(nd_energy_mwh=new_df["nd_energy_mwh"] * 0.5)
+    new_df["nd_peak_mw"] = new_df["nd_peak_mw"].astype(
+        "float64"
+    )  # max returns an int (whole number), converting back to float keeps consistency
+    return new_df
