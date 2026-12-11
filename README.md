@@ -1,67 +1,39 @@
 # gb-demand-forecast
-This project uses the data science project template as a base, and will be expanded on to suit the needs of this specific project.
+This project serves as a demand forecast on Industrial and utilities: day-ahead half-hourly GB electricity demand from NESO open data.
 
-## Folder Structure
-The folder structure is setup to include all the basic folders you would need for Data Science
+This includes forecasting with back-testing and intervals, packaging, MLflow, Docker, API, CI/CD, scheduled scoring, monitoring, then replicating the same system on Databricks and on Azure ML
 
-**Folders**
+## Data Source
 
-src
-- reusable python modules, the code you import
+The data is historic demand data provided by NESO which contains historic electricity demand, interconnector, hydro storage pumping, Non-BM Short Term Operating Reserve (STOR), wind and solar outturn data. We will mainly be interested in the electricity demand for this forecasting project.
 
-tests
-- tests for your code
+For convenience, it is likely I use both the recent 2024 & 2025 csv demand data files, however this projects data_module allows for one or more files as they are prepped, validated and combined.
 
-scripts
-- python and bash scripts, plus .ipynb notebooks.
+Further information on the fields of data and where the files can be found is: [NESO Historic Data](https://www.neso.energy/data-portal/historic-demand-data)
 
-data
-- Raw data for the project (kept out of source control)
+No data is committed - You must download and place any NESO historic demand data csv files (do not rename) within the folder data/raw (create raw directory if doesn't exist). Any demand data files within this directory will be seen and ingested by the data_module
 
-results
-- outputs such as checkpoints, figures, tables (heavy files kept out of source control)
+## Notable files
+**tests/test_data_module.py**
+- Pytest test suite that validated the data_module functions as expected assertions
 
-docs
-- Documentation, such as markdown
+**src/gb_demand_forecast/data_module.py**
+- A data_module that handles the loading of raw NESO demand data files, adding localised timestamps (UTC, europe/London), validation handling (raise custom exceptions of data validation errors), builds a concatenated dataset if more than one file exists, and an additional daily_summary function that can be utilised for a daily summarised aggregation on demand data 'ND'
 
-**Files**
+**scripts/build_dataset.py**
+- An overall script that utilises the data_module function to build and return a combined dataset of all histori
 
-pyproject.toml
-- The project's ID card and settings: name, Python version, dependencies (with version ranges), and the config for ruff and pytest. One place for everything.
+## How to Run the tests & script
 
-uv.lock
-- The lockfile, which pins every dependency and its dependencies to exact versions
-
-.python-version
-- Pins which Python version uv uses.
-
-.gitignore
-- Files Git must never track: .env, .venv, data/ and results/ contents, __pycache__, and so on.
-
-.env / .env.example
-- .env holds real secrets and is ignored. .env.example lists the variable names with fake values so others know what to set. It's committed, and this is how a secret never reaches Git.
-
-.pre-commit-config.yaml
-- Lists the checks that run automatically before every commit.
-
-Makefile
-- Named shortcuts for commands (explained below).
-
-README.md
-- What this is, how to install it, how to run the tests.
-
-src/.../example.py and tests/test_example.py
-- A tiny pure function and its test, so you can prove the whole machine works.
-
-## How to Run the tests
-
-**Makefile** holds a few cl commands. Which means to run the test, all you need to run is "make test" which under the hood runs "uv run pytest -q". There are 2 other make targets.
-1. make lint - Runs ruff check and format to check before commit (check only)
-2. make format - Does the same as lint, except with the argument to fix any issues found (check + fix)
+**Makefile** holds a few cl commands. Which means to run the test, all you need to run is "make test" which under the hood runs "uv run pytest -q". There are 3 other make targets.
+1. make test - Runs all test_ suites using pytest - check all pass before committing
+2. make lint - Runs ruff check and format to check before commit (check only)
+3. make format - Does the same as lint, except with the argument to fix any issues found (check + fix)
+4. make build_script - Runs the build_script that utilises the data_module and outputs reconciliation values to validate working
 
 ## Dependencies
 
-The template is minimal in dependencies. This build includes;
+This build includes;
 
 **Full Dependencies**
 - Pandas
@@ -72,9 +44,4 @@ The template is minimal in dependencies. This build includes;
 - ruff
 - pytest
 - pre-commit
-
-**Common Additions** to these dependencies per data science project can be but not limited to;
-- scikit-learn
-- lightgbm
-- duckdb
-- mlflow
+- python-dotenv

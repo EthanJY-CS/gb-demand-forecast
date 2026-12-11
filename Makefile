@@ -1,4 +1,7 @@
-.PHONY: test lint format
+.PHONY: test lint format build_script
+
+build_script:
+	uv run python scripts/build_dataset.py
 
 test:
 	uv run pytest -q
