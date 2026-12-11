@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 
 
@@ -10,7 +12,13 @@ class DataValidationError(ValueError):
         return self.message
 
 
-def load_raw(path, date_format: str) -> pd.DataFrame:
+def load_raw(path: Path) -> pd.DataFrame:
+    if "2024" in str(path):
+        date_format = "%d-%b-%Y"
+    elif "2025" in str(path):
+        date_format = "%Y-%m-%d"
+    else:
+        date_format = "mixed"
     df = pd.read_csv(
         path, usecols=["SETTLEMENT_DATE", "SETTLEMENT_PERIOD", "ND", "TSD"]
     )
@@ -21,20 +29,21 @@ def load_raw(path, date_format: str) -> pd.DataFrame:
 
 
 def add_timestamps(df: pd.DataFrame) -> pd.DataFrame:
-    new_df = df.copy()
-    new_df["SETTLEMENT_DATE"] = new_df["SETTLEMENT_DATE"].dt.tz_localize(
-        "Europe/London"
-    )
-    new_df["ts_utc"] = (
-        new_df["SETTLEMENT_DATE"]
-        + pd.to_timedelta((new_df["SETTLEMENT_PERIOD"] - 1) * 30, unit="m")
+    timestamped_df = df.copy()
+    timestamped_df["SETTLEMENT_DATE"] = timestamped_df[
+        "SETTLEMENT_DATE"
+    ].dt.tz_localize("Europe/London")
+    timestamped_df["ts_utc"] = (
+        timestamped_df["SETTLEMENT_DATE"]
+        + pd.to_timedelta((timestamped_df["SETTLEMENT_PERIOD"] - 1) * 30, unit="m")
     ).dt.tz_convert("UTC")
-    new_df["ts_local"] = new_df["ts_utc"].dt.tz_convert("Europe/London")
-    return new_df
+    timestamped_df["ts_local"] = timestamped_df["ts_utc"].dt.tz_convert("Europe/London")
+    return timestamped_df
 
 
 def validate(df: pd.DataFrame) -> pd.DataFrame:
-    new_df = df.copy()
+    valid_df = df.copy()
+
     # Check if required columns are present
     required_cols = {
         "SETTLEMENT_DATE",
@@ -44,21 +53,26 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
         "ts_utc",
         "ts_local",
     }
-    is_columns_missing = not required_cols.issubset(new_df.columns)
+    is_columns_missing = not required_cols.issubset(valid_df.columns)
+
     # Check if period is outside of expected range using min/max outside of 1-50
     is_period_outside_of_range = (
-        new_df.SETTLEMENT_PERIOD.min() < 1 or new_df.SETTLEMENT_PERIOD.max() > 50
+        valid_df["SETTLEMENT_PERIOD"].min() < 1
+        or valid_df["SETTLEMENT_PERIOD"].max() > 50
     )
+
     # Check for duplicated (date, period) pairings
     is_Date_Period_not_unique = (
-        new_df.groupby(["SETTLEMENT_DATE", "SETTLEMENT_PERIOD"]).size().max() > 1
+        valid_df.groupby(["SETTLEMENT_DATE", "SETTLEMENT_PERIOD"]).size().max() > 1
     )
+
     # Check each local day has exactly the number of periods it's length implies
     expected_periods = {46, 48, 50}
-    period_counts = new_df.groupby(["ts_local"]).size()
+    period_counts = valid_df.groupby(pd.Grouper(key="ts_local", freq="D")).size()
     is_not_valid_day = not period_counts.isin(expected_periods).all()
+
     # Check if ND has any Null or Negative values
-    is_nd_null_or_neg = new_df.ND.isnull().any() or (new_df["ND"] < 0).any()
+    is_nd_null_or_neg = valid_df.ND.isnull().any() or (valid_df["ND"] < 0).any()
 
     if is_columns_missing:
         raise DataValidationError("The required columns are not present")
@@ -79,19 +93,34 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
             "The DataFrame contains an ND value which is either Null or Negative"
         )
     else:
-        return new_df
+        return valid_df
 
 
 def daily_summary(df: pd.DataFrame) -> pd.DataFrame:
-    new_df = df.copy()
-    new_df = new_df.groupby(pd.Grouper(key="ts_local", freq="D")).agg(
+    summary_df = df.copy()
+    summary_df = summary_df.groupby(pd.Grouper(key="ts_local", freq="D")).agg(
         n_periods=("ND", "size"),
         nd_mean_mw=("ND", "mean"),
         nd_peak_mw=("ND", "max"),
         nd_energy_mwh=("ND", "sum"),
     )
-    new_df = new_df.assign(nd_energy_mwh=new_df["nd_energy_mwh"] * 0.5)
-    new_df["nd_peak_mw"] = new_df["nd_peak_mw"].astype(
+    summary_df = summary_df.assign(nd_energy_mwh=summary_df["nd_energy_mwh"] * 0.5)
+    summary_df["nd_peak_mw"] = summary_df["nd_peak_mw"].astype(
         "float64"
     )  # max returns an int (whole number), converting back to float keeps consistency
-    return new_df
+    return summary_df
+
+
+def build_dataset(paths: list[Path]) -> pd.DataFrame:
+    dataframe_list = []
+    for path in paths:
+        dataframe_list.append(load_raw(path))
+    raw_dataset = pd.concat(dataframe_list)
+    added_timestamps_dataset = add_timestamps(raw_dataset)
+    validated_dataset = validate(added_timestamps_dataset)
+    return validated_dataset
+
+
+def find_raw_files(data_dir: Path) -> list[Path]:
+    paths_list = [x for x in sorted(data_dir.glob("demanddata_*.csv"))]
+    return paths_list
