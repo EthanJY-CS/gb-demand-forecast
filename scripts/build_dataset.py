@@ -1,28 +1,28 @@
 import os
 from pathlib import Path
 
+import pandas as pd
 from dotenv import load_dotenv
 
 import gb_demand_forecast.data_module as dm
 
 if __name__ == "__main__":
     load_dotenv()
-    p = Path("/home/ethan/projects/gb-demand-forecast/" + os.getenv("DATA_DIR"))
+    p = Path(os.getenv("ROOT_DIR") + os.getenv("DATA_DIR"))
     found_files = dm.find_raw_files(p)
     full_dataset = dm.build_dataset(found_files)
     print(f"Full Dataset contains {len(full_dataset)} rows")
     print(
-        f"2024 Dataset contains {len(full_dataset[full_dataset['SETTLEMENT_DATE'].dt.year == 2024])} rows"
+        f"2024 Dataset contains {len(full_dataset[pd.to_datetime(full_dataset['SETTLEMENT_DATE']).dt.year == 2024])} rows"
     )
     print(
-        f"2025 Dataset contains {len(full_dataset[full_dataset['SETTLEMENT_DATE'].dt.year == 2025])} rows"
+        f"2025 Dataset contains {len(full_dataset[pd.to_datetime(full_dataset['SETTLEMENT_DATE']).dt.year == 2025])} rows"
     )
     print()
     clock_change_days = full_dataset.groupby("SETTLEMENT_DATE")[
         "SETTLEMENT_PERIOD"
     ].agg(n_periods="max")
     clock_change_days = clock_change_days[clock_change_days["n_periods"] != 48]
-    clock_change_days.index = clock_change_days.index.date
     print("The Days that have 46 or 50 periods (Clock Change days) are:")
     print(clock_change_days)
     summary_dataset = dm.daily_summary(full_dataset)

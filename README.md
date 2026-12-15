@@ -37,7 +37,6 @@ This build includes;
 
 **Full Dependencies**
 - Pandas
-- Matplotlib
 
 **dev Dependencies**
 - ipykernel
