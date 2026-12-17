@@ -65,15 +65,6 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
             "The DataFrame contains an ND value which is either Null or Negative"
         )
 
-    # Check if period is outside of expected range using min/max outside of 1-50
-    is_period_outside_of_range = (
-        df["SETTLEMENT_PERIOD"].min() < 1 or df["SETTLEMENT_PERIOD"].max() > 50
-    )
-    if is_period_outside_of_range:
-        raise DataValidationError(
-            "The DataFrame contains a Period outside of the expected range of 1-50"
-        )
-
     # Check for duplicated utc or (date, period) pairings
     is_Date_Period_not_unique = (
         df.groupby(["SETTLEMENT_DATE", "SETTLEMENT_PERIOD"]).size().max() > 1
@@ -85,31 +76,40 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
             "The DataFrame contains a duplicate utc or (date, period) pairing"
         )
 
-    # Check each local day has exactly the number of periods it's length implies (any period longer than 30 minutes implies missing data)
-    deltas = df["ts_local"].diff()[1:]
-    is_not_valid_day_consecutive = deltas[deltas > pd.Timedelta(minutes=30)].any()
+    # Check each local day has exactly the number of periods it's length implies, includes min, max and expected
+
     day_length_df = df.copy()
-    day_length_df = day_length_df.set_index("ts_local")
-    day_length_df = (
-        day_length_df.resample("D")
-        .agg(n_rows=("SETTLEMENT_PERIOD", "size"))
-        .reset_index()
+    day_length_df["ts_local"] = day_length_df["ts_local"].dt.normalize()
+    day_length_df = day_length_df.groupby("ts_local").agg(
+        n_rows=("SETTLEMENT_PERIOD", "size"),
+        min=("SETTLEMENT_PERIOD", "min"),
+        max=("SETTLEMENT_PERIOD", "max"),
     )
     day_length_df = day_length_df.assign(
-        duration_difference=day_length_df["ts_local"].diff()
-    )
-    day_length_df = day_length_df.assign(
-        expected_periods=day_length_df["duration_difference"] / pd.Timedelta(minutes=30)
-    )
-    day_length_df["expected_periods"] = day_length_df["expected_periods"].bfill()
-    day_length_df["duration_difference"] = day_length_df["duration_difference"].bfill()
-    if len(day_length_df) != 1:
-        is_not_valid_day_length = (
-            day_length_df["n_rows"].sum() != day_length_df["expected_periods"].sum()
+        expected_hours=(
+            (day_length_df.index.tz_localize(None) + pd.Timedelta(days=1)).tz_localize(
+                "Europe/London"
+            )
+            - day_length_df.index
         )
-    else:
-        is_not_valid_day_length = False
-    if is_not_valid_day_consecutive or is_not_valid_day_length:
+        / pd.Timedelta(hours=1)
+    )
+    day_length_df = day_length_df.assign(
+        expected_periods=day_length_df["expected_hours"] * 2
+    )
+    day_length_df = day_length_df.assign(
+        isexpected=(day_length_df["n_rows"] == day_length_df["expected_periods"])
+    )
+    day_length_df = day_length_df.assign(iswithinlowerrange=(day_length_df["min"] == 1))
+    day_length_df = day_length_df.assign(
+        iswithinhigherrange=(day_length_df["max"] == day_length_df["expected_periods"])
+    )
+    is_not_valid_day_length = (
+        (day_length_df["isexpected"].all() != True)
+        or (day_length_df["iswithinlowerrange"].all() != True)
+        or (day_length_df["iswithinhigherrange"].all() != True)
+    )
+    if is_not_valid_day_length:
         raise DataValidationError(
             "The DataFrame contains a local day that has an incorrect number of periods as its length implies"
         )

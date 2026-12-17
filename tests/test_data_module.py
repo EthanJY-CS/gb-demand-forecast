@@ -109,12 +109,12 @@ def test_validate_missing_column():
 
 
 def test_validate_period_oor():
-    # Test Out-Of-Range Period
+    # Test Out-Of-Range Period for normal day with a period of 50
     test_df = _make_day("normal")
-    test_df["SETTLEMENT_PERIOD"] = test_df["SETTLEMENT_PERIOD"].replace(48, 99)
+    test_df["SETTLEMENT_PERIOD"] = test_df["SETTLEMENT_PERIOD"].replace(48, 50)
     with pytest.raises(
         dm.DataValidationError,
-        match="The DataFrame contains a Period outside of the expected range of 1-50",
+        match="The DataFrame contains a local day that has an incorrect number of periods as its length implies",
     ):
         assert dm.validate(test_df)
 
@@ -151,9 +151,9 @@ def test_validate_duplicate():
 
 
 def test_validate_unexpected_period_length():
-    # Test unexpected number of Periods
+    # Test unexpected number of Periods for normal day = 46
     test_df = _make_day("normal")
-    test_df = test_df.drop(5)
+    test_df = test_df[:-2]
     with pytest.raises(
         dm.DataValidationError,
         match=(
@@ -259,12 +259,11 @@ def test_build_dataset(tmp_path):
     file_path = tmp_path / "demanddata_2024.csv"
     test_df = _make_day("normal")
     test_df["SETTLEMENT_DATE"] = test_df["SETTLEMENT_DATE"].dt.date
-    test_df.to_csv(file_path, index=False)
+    test_df.to_csv(file_path, index=True)
     assert file_path.exists()
     test_df = dm.build_dataset([file_path])
     expected_df = _make_day("normal")
     assert_frame_equal(test_df, expected_df)
-
     # Check if no files were passed into build_dataset
     with pytest.raises(
         ValueError,
@@ -298,17 +297,18 @@ def test_build_dataset_two_date_format_case(tmp_path):
     file_path_1 = tmp_path / "demanddata_2023.csv"
     file_path_2 = tmp_path / "demanddata_2024.csv"
     test_df_year_1 = _make_day("last_day_of_year")
-    test_df_year_1["SETTLEMENT_DATE"] = pd.to_datetime(
-        test_df_year_1["SETTLEMENT_DATE"], format="%d-%b-%Y"
+    test_df_year_1["SETTLEMENT_DATE"] = test_df_year_1["SETTLEMENT_DATE"].dt.strftime(
+        "%d-%b-%Y"
     )
     test_df_year_2 = _make_day("normal")
-    test_df_year_1["SETTLEMENT_DATE"] = test_df_year_1["SETTLEMENT_DATE"].dt.date
     test_df_year_1.to_csv(file_path_1, index=False)
     test_df_year_2["SETTLEMENT_DATE"] = test_df_year_2["SETTLEMENT_DATE"].dt.date
     test_df_year_2.to_csv(file_path_2, index=False)
     full_dataset = dm.build_dataset([file_path_1, file_path_2])
     n_dates = full_dataset.select_dtypes(include=["datetime64[us, Europe/London]"])
     assert len(n_dates["SETTLEMENT_DATE"].dt.strftime("%Y-%m-%d")) == len(full_dataset)
+    # Check if index is unqiue after build_dataset
+    assert full_dataset.index.nunique() == len(full_dataset)
 
 
 def test_find_raw_files_sorted_and_only_demand_data_returned(tmp_path):
