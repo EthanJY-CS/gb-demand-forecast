@@ -5,8 +5,7 @@ import pandas as pd
 
 
 class DataValidationError(ValueError):
-    def __init__(self, message):
-        pass
+    pass
 
 
 def load_raw(path: Path) -> pd.DataFrame:
@@ -25,7 +24,7 @@ def load_raw(path: Path) -> pd.DataFrame:
             continue  # Try next format
 
     # No format matched
-    raise ValueError(f"No matching date format found for '{date_str_example}'.")
+    raise ValueError("No matching date format found")
 
 
 def add_timestamps(df: pd.DataFrame) -> pd.DataFrame:
@@ -41,7 +40,6 @@ def add_timestamps(df: pd.DataFrame) -> pd.DataFrame:
         )
     ).dt.tz_convert("UTC")
     timestamped_df["ts_local"] = timestamped_df["ts_utc"].dt.tz_convert("Europe/London")
-    timestamped_df["SETTLEMENT_DATE"] = timestamped_df["SETTLEMENT_DATE"].dt.date
     return timestamped_df
 
 
@@ -60,6 +58,13 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
     if is_columns_missing:
         raise DataValidationError("The required columns are not present")
 
+    # Check if ND has any Null or Negative values
+    is_nd_null_or_neg = df.ND.isnull().any() or (df["ND"] < 0).any()
+    if is_nd_null_or_neg:
+        raise DataValidationError(
+            "The DataFrame contains an ND value which is either Null or Negative"
+        )
+
     # Check if period is outside of expected range using min/max outside of 1-50
     is_period_outside_of_range = (
         df["SETTLEMENT_PERIOD"].min() < 1 or df["SETTLEMENT_PERIOD"].max() > 50
@@ -69,28 +74,44 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
             "The DataFrame contains a Period outside of the expected range of 1-50"
         )
 
-    # Check for duplicated (date, period) pairings
+    # Check for duplicated utc or (date, period) pairings
     is_Date_Period_not_unique = (
         df.groupby(["SETTLEMENT_DATE", "SETTLEMENT_PERIOD"]).size().max() > 1
     )
-    if is_Date_Period_not_unique:
+
+    is_utc_not_unique = len(df["ts_utc"].unique()) != len(df["ts_utc"])
+    if is_Date_Period_not_unique or is_utc_not_unique:
         raise DataValidationError(
-            "The DataFrame contains a duplicate (date, period) pairing"
+            "The DataFrame contains a duplicate utc or (date, period) pairing"
         )
 
     # Check each local day has exactly the number of periods it's length implies (any period longer than 30 minutes implies missing data)
     deltas = df["ts_local"].diff()[1:]
-    is_not_valid_day = deltas[deltas > pd.Timedelta(minutes=30)].any()
-    if is_not_valid_day:
+    is_not_valid_day_consecutive = deltas[deltas > pd.Timedelta(minutes=30)].any()
+    day_length_df = df.copy()
+    day_length_df = day_length_df.set_index("ts_local")
+    day_length_df = (
+        day_length_df.resample("D")
+        .agg(n_rows=("SETTLEMENT_PERIOD", "size"))
+        .reset_index()
+    )
+    day_length_df = day_length_df.assign(
+        duration_difference=day_length_df["ts_local"].diff()
+    )
+    day_length_df = day_length_df.assign(
+        expected_periods=day_length_df["duration_difference"] / pd.Timedelta(minutes=30)
+    )
+    day_length_df["expected_periods"] = day_length_df["expected_periods"].bfill()
+    day_length_df["duration_difference"] = day_length_df["duration_difference"].bfill()
+    if len(day_length_df) != 1:
+        is_not_valid_day_length = (
+            day_length_df["n_rows"].sum() != day_length_df["expected_periods"].sum()
+        )
+    else:
+        is_not_valid_day_length = False
+    if is_not_valid_day_consecutive or is_not_valid_day_length:
         raise DataValidationError(
             "The DataFrame contains a local day that has an incorrect number of periods as its length implies"
-        )
-
-    # Check if ND has any Null or Negative values
-    is_nd_null_or_neg = df.ND.isnull().any() or (df["ND"] < 0).any()
-    if is_nd_null_or_neg:
-        raise DataValidationError(
-            "The DataFrame contains an ND value which is either Null or Negative"
         )
 
     return df
@@ -98,7 +119,8 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
 
 def daily_summary(df: pd.DataFrame) -> pd.DataFrame:
     summary_df = df.copy()
-    summary_df = summary_df.groupby(pd.Grouper(key="ts_local", freq="D")).agg(
+    summary_df = summary_df.set_index("ts_local")
+    summary_df = summary_df.resample("D").agg(
         n_periods=("ND", "size"),
         nd_mean_mw=("ND", "mean"),
         nd_peak_mw=("ND", "max"),

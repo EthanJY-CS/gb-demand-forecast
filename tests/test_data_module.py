@@ -1,10 +1,8 @@
-import os
 import re
 from pathlib import Path
 
 import pandas as pd
 import pytest
-from dotenv import load_dotenv
 from pandas.testing import assert_frame_equal
 
 import gb_demand_forecast.data_module as dm
@@ -12,20 +10,19 @@ import gb_demand_forecast.data_module as dm
 
 def _make_day(kind_of_day: str) -> pd.DataFrame:
     if kind_of_day == "spring":
-        start_day = "2024-03-31 00:00:00"
-        end_day = "2024-03-31 22:30:00"
+        start_day = end_day = "2024-03-31"
         EXPECTED_PERIODS = 46
     elif kind_of_day == "autumn":
-        start_day = "2024-10-27 00:00:00"
-        end_day = "2024-10-28 00:30:00"
+        start_day = end_day = "2024-10-27"
         EXPECTED_PERIODS = 50
     elif kind_of_day == "summer":
-        start_day = "2024-08-12 23:00:00"
-        end_day = "2024-08-13 22:30:00"
+        start_day = end_day = "2024-08-13"
+        EXPECTED_PERIODS = 48
+    elif kind_of_day == "last_day_of_year":
+        start_day = end_day = "2023-12-31"
         EXPECTED_PERIODS = 48
     else:
-        start_day = "2024-01-01 00:00:00"
-        end_day = "2024-01-01 23:30:00"
+        start_day = end_day = "2024-01-01"
         EXPECTED_PERIODS = 48
     CONST_ND = 20000
     CONST_TSD = 20000
@@ -35,34 +32,26 @@ def _make_day(kind_of_day: str) -> pd.DataFrame:
             "SETTLEMENT_PERIOD",
             "ND",
             "TSD",
-            "ts_utc",
-            "ts_local",
         ]
     )
     test_df["SETTLEMENT_DATE"] = pd.date_range(
         start=start_day, end=end_day, periods=EXPECTED_PERIODS
     )
-    test_df["SETTLEMENT_PERIOD"] = test_df.index % 48 + 1
+    test_df["SETTLEMENT_PERIOD"] = (
+        test_df.index % EXPECTED_PERIODS + 1
+    )  # Only works for a singular day
     test_df["ND"], test_df["TSD"] = CONST_ND, CONST_TSD
-    test_df["ts_utc"] = test_df["SETTLEMENT_DATE"].dt.tz_localize("UTC")
-    test_df["ts_local"] = test_df["ts_utc"].dt.tz_convert("Europe/London")
-    if kind_of_day == "autumn":
-        test_df["SETTLEMENT_DATE"] = pd.to_datetime(end_day).date()
-    else:
-        test_df["SETTLEMENT_DATE"] = pd.to_datetime(start_day).date()
+    test_df = dm.add_timestamps(test_df)
     return test_df
 
 
 def test_normal_day():
     test_df = _make_day("normal")
-    before = test_df.copy()
-    after = test_df
-    assert_frame_equal(before, after)
     normal_day_periods = 48
     assert len(test_df.SETTLEMENT_PERIOD) == normal_day_periods
-    assert test_df[test_df["SETTLEMENT_PERIOD"] == 1].ts_local[0] == pd.to_datetime(
-        "2024-01-01 00:00:00"
-    ).tz_localize("Europe/London")  # Check if period 1 is aligned to 00:00:00 local
+    assert test_df.ts_local[0] == pd.to_datetime("2024-01-01 00:00:00").tz_localize(
+        "Europe/London"
+    )  # Check if period 1 is aligned to 00:00:00 local
 
 
 def test_spring_change():
@@ -78,6 +67,9 @@ def test_spring_change():
     deltas = test_df["ts_utc"].diff()[1:]
     is_not_valid_day = deltas[deltas > pd.Timedelta(minutes=period_length)].any()
     assert is_not_valid_day == False  # Check if all utc are 30 minutes apart
+    assert test_df.ts_local[2] == pd.to_datetime("2024-03-31 02:00:00").tz_localize(
+        "Europe/London"
+    )
 
 
 def test_autumn_change():
@@ -89,6 +81,12 @@ def test_autumn_change():
     assert len(test_df["ts_utc"].unique()) == len(
         test_df["ts_utc"]
     )  # Check if all timestamps are unique
+    assert test_df.ts_local[3] == pd.to_datetime("2024-10-27 01:30:00").tz_localize(
+        "Europe/London", ambiguous=True
+    )
+    assert test_df.ts_local[4] == pd.to_datetime("2024-10-27 01:00:00").tz_localize(
+        "Europe/London", ambiguous=False
+    )
 
 
 def test_summer_offset():
@@ -121,13 +119,33 @@ def test_validate_period_oor():
         assert dm.validate(test_df)
 
 
+def test_validate_unique_utc():
+    # Test utc unique
+    test_df = _make_day("normal")
+    test_df.iloc[1, 4] = pd.NaT
+    test_df["ts_utc"] = test_df["ts_utc"].ffill()
+    with pytest.raises(
+        dm.DataValidationError,
+        match=(
+            re.escape(
+                "The DataFrame contains a duplicate utc or (date, period) pairing"
+            )
+        ),
+    ):
+        assert dm.validate(test_df)
+
+
 def test_validate_duplicate():
     # Test duplicate (date, period) pairing
     test_df = _make_day("normal")
     test_df = pd.concat([test_df, test_df])
     with pytest.raises(
         dm.DataValidationError,
-        match=(re.escape("The DataFrame contains a duplicate (date, period) pairing")),
+        match=(
+            re.escape(
+                "The DataFrame contains a duplicate utc or (date, period) pairing"
+            )
+        ),
     ):
         assert dm.validate(test_df)
 
@@ -175,8 +193,9 @@ def test_daily_summary():
     test_df = _make_day("normal")
     before = test_df.copy()
     result = dm.daily_summary(test_df)
-    after = test_df
-    assert_frame_equal(before, after)
+    assert_frame_equal(
+        before, test_df
+    )  # Check to see if original has been mutated or not by the function.
     period_length_hour = 0.5
     assert test_df["ND"].sum() * period_length_hour == pytest.approx(
         result["nd_energy_mwh"].sum()
@@ -197,12 +216,10 @@ def test_daily_summary_short_day():
 def test_daily_summary_long_day():
     expected_nd_mean = 20000.0
     # Example long day
-    # Using grouper by freq = 'D' means 2 days from the 50 local ts shift into the next day summary correctly
-    # i.e. 2 rows of daily summary of which, n_periods values = [48, 2]
     test_df = _make_day("autumn")
     result = dm.daily_summary(test_df)
-    expected_periods = [48, 2]
-    long_day = pd.DataFrame(result[result["n_periods"].isin(expected_periods)])
+    expected_periods = 50
+    long_day = pd.DataFrame(result[result["n_periods"] == expected_periods])
     assert long_day["nd_mean_mw"].mean() == expected_nd_mean
 
 
@@ -225,9 +242,23 @@ def test_load_raw(tmp_path):
     assert_frame_equal(test_df, expected_df)
 
 
+def test_load_raw_no_date_format_found(tmp_path):
+    # Date format to test = %d-%m-%Y
+    file_path = tmp_path / "demanddata_2024.csv"
+    file_path.write_text(
+        "SETTLEMENT_DATE,SETTLEMENT_PERIOD,ND,TSD\n01-01-2024,1,500.0,1500.0\n01-01-2024,2,700.0,2000.0"
+    )
+    with pytest.raises(
+        ValueError,
+        match=("No matching date format found"),
+    ):
+        assert dm.load_raw(file_path)
+
+
 def test_build_dataset(tmp_path):
     file_path = tmp_path / "demanddata_2024.csv"
     test_df = _make_day("normal")
+    test_df["SETTLEMENT_DATE"] = test_df["SETTLEMENT_DATE"].dt.date
     test_df.to_csv(file_path, index=False)
     assert file_path.exists()
     test_df = dm.build_dataset([file_path])
@@ -241,16 +272,62 @@ def test_build_dataset(tmp_path):
     ):
         assert dm.build_dataset([])
 
-    # Check for no overlap in files (duplicates or missing periods) these checks are in validate already
-    assert_frame_equal(test_df, dm.validate(test_df))
+
+def test_build_dataset_overlapping_files(tmp_path):
+    file_path_1 = tmp_path / "demanddata_2023.csv"
+    file_path_2 = tmp_path / "demanddata_2024.csv"
+    test_df_year_1 = pd.concat([_make_day("last_day_of_year"), _make_day("normal")])
+    test_df_year_2 = _make_day("normal")
+    test_df_year_1["SETTLEMENT_DATE"] = test_df_year_1["SETTLEMENT_DATE"].dt.date
+    test_df_year_1.to_csv(file_path_1, index=False)
+    test_df_year_2["SETTLEMENT_DATE"] = test_df_year_2["SETTLEMENT_DATE"].dt.date
+    test_df_year_2.to_csv(file_path_2, index=False)
+    # Overlapping-files will be picked up by validate, which will catch duplicate utc or date/period pairs
+    with pytest.raises(
+        dm.DataValidationError,
+        match=(
+            re.escape(
+                "The DataFrame contains a duplicate utc or (date, period) pairing"
+            )
+        ),
+    ):
+        assert dm.build_dataset([file_path_1, file_path_2])
 
 
-def test_find_raw_files_sorted_and_only_demand_data_returned():
-    load_dotenv()
+def test_build_dataset_two_date_format_case(tmp_path):
+    file_path_1 = tmp_path / "demanddata_2023.csv"
+    file_path_2 = tmp_path / "demanddata_2024.csv"
+    test_df_year_1 = _make_day("last_day_of_year")
+    test_df_year_1["SETTLEMENT_DATE"] = pd.to_datetime(
+        test_df_year_1["SETTLEMENT_DATE"], format="%d-%b-%Y"
+    )
+    test_df_year_2 = _make_day("normal")
+    test_df_year_1["SETTLEMENT_DATE"] = test_df_year_1["SETTLEMENT_DATE"].dt.date
+    test_df_year_1.to_csv(file_path_1, index=False)
+    test_df_year_2["SETTLEMENT_DATE"] = test_df_year_2["SETTLEMENT_DATE"].dt.date
+    test_df_year_2.to_csv(file_path_2, index=False)
+    full_dataset = dm.build_dataset([file_path_1, file_path_2])
+    n_dates = full_dataset.select_dtypes(include=["datetime64[us, Europe/London]"])
+    assert len(n_dates["SETTLEMENT_DATE"].dt.strftime("%Y-%m-%d")) == len(full_dataset)
+
+
+def test_find_raw_files_sorted_and_only_demand_data_returned(tmp_path):
+    test_file_1 = tmp_path / "demanddata_2025.csv"
+    test_file_2 = tmp_path / "demanddata_2024.csv"
+    test_file_3 = tmp_path / "yippie.csv"
+    test_file_1.write_text(
+        "SETTLEMENT_DATE,SETTLEMENT_PERIOD,ND,TSD\n01-Jan-2025,1,500.0,1500.0\n01-Jan-2025,2,700.0,2000.0"
+    )
+    test_file_2.write_text(
+        "SETTLEMENT_DATE,SETTLEMENT_PERIOD,ND,TSD\n01-Jan-2024,1,500.0,1500.0\n01-Jan-2024,2,700.0,2000.0"
+    )
+    test_file_3.write_text("test, 1")
+
+    # Check to see if only matched files are returned and in order
     expected_files = [
-        Path(os.getenv("ROOT_DIR") + os.getenv("DATA_DIR") + "/demanddata_2024.csv"),
-        Path(os.getenv("ROOT_DIR") + os.getenv("DATA_DIR") + "/demanddata_2025.csv"),
+        Path(test_file_2),
+        Path(test_file_1),
     ]
-    p = Path(os.getenv("ROOT_DIR") + os.getenv("DATA_DIR"))
+    p = Path(tmp_path)
     found_files = dm.find_raw_files(p)
     assert expected_files == found_files

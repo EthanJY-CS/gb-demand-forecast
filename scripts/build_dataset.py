@@ -8,7 +8,8 @@ import gb_demand_forecast.data_module as dm
 
 if __name__ == "__main__":
     load_dotenv()
-    p = Path(os.getenv("ROOT_DIR") + os.getenv("DATA_DIR"))
+    ROOT = Path(__file__).resolve().parents[1]
+    p = ROOT / Path(os.getenv("DATA_DIR", "data/raw"))
     found_files = dm.find_raw_files(p)
     full_dataset = dm.build_dataset(found_files)
     print(f"Full Dataset contains {len(full_dataset)} rows")
