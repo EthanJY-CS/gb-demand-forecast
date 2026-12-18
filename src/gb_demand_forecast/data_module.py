@@ -76,6 +76,10 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
             "The DataFrame contains a duplicate utc or (date, period) pairing"
         )
 
+    # Check each local day has exactly the number of periods it's length implies (any period longer than 30 minutes implies missing data)
+    deltas = df["ts_local"].diff()[1:]
+    is_not_valid_day_consecutive = deltas[deltas > pd.Timedelta(minutes=30)].any()
+
     # Check each local day has exactly the number of periods it's length implies, includes min, max and expected
 
     day_length_df = df.copy()
@@ -105,11 +109,11 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
         iswithinhigherrange=(day_length_df["max"] == day_length_df["expected_periods"])
     )
     is_not_valid_day_length = (
-        (day_length_df["isexpected"].all() != True)
-        or (day_length_df["iswithinlowerrange"].all() != True)
-        or (day_length_df["iswithinhigherrange"].all() != True)
+        (not day_length_df["isexpected"].all())
+        or (not day_length_df["iswithinlowerrange"].all())
+        or (not day_length_df["iswithinhigherrange"].all())
     )
-    if is_not_valid_day_length:
+    if is_not_valid_day_consecutive or is_not_valid_day_length:
         raise DataValidationError(
             "The DataFrame contains a local day that has an incorrect number of periods as its length implies"
         )

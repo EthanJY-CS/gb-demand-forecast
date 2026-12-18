@@ -21,6 +21,10 @@ def _make_day(kind_of_day: str) -> pd.DataFrame:
     elif kind_of_day == "last_day_of_year":
         start_day = end_day = "2023-12-31"
         EXPECTED_PERIODS = 48
+    elif kind_of_day == "multi_day":
+        start_day = "2024-01-01"
+        end_day = "2024-01-03 23:30:00"
+        EXPECTED_PERIODS = 144
     else:
         start_day = end_day = "2024-01-01"
         EXPECTED_PERIODS = 48
@@ -36,10 +40,11 @@ def _make_day(kind_of_day: str) -> pd.DataFrame:
     )
     test_df["SETTLEMENT_DATE"] = pd.date_range(
         start=start_day, end=end_day, periods=EXPECTED_PERIODS
-    )
-    test_df["SETTLEMENT_PERIOD"] = (
-        test_df.index % EXPECTED_PERIODS + 1
-    )  # Only works for a singular day
+    ).normalize()
+    if EXPECTED_PERIODS == 46 or EXPECTED_PERIODS == 50:
+        test_df["SETTLEMENT_PERIOD"] = test_df.index % EXPECTED_PERIODS + 1
+    else:
+        test_df["SETTLEMENT_PERIOD"] = test_df.index % 48 + 1
     test_df["ND"], test_df["TSD"] = CONST_ND, CONST_TSD
     test_df = dm.add_timestamps(test_df)
     return test_df
@@ -55,11 +60,8 @@ def test_normal_day():
 
 
 def test_spring_change():
-    spring_day_periods = 46
     test_df = _make_day("spring")
-    assert (
-        len(test_df.SETTLEMENT_PERIOD) == spring_day_periods
-    )  # Check if 46 periods long
+    test_df = dm.validate(test_df)
     assert len(test_df["ts_utc"].unique()) == len(
         test_df["ts_utc"]
     )  # Check if all timestamps are unique
@@ -70,14 +72,27 @@ def test_spring_change():
     assert test_df.ts_local[2] == pd.to_datetime("2024-03-31 02:00:00").tz_localize(
         "Europe/London"
     )
+    test_df.iloc[-1, 1] = 48
+    with pytest.raises(
+        dm.DataValidationError,
+        match="The DataFrame contains a local day that has an incorrect number of periods as its length implies",
+    ):
+        assert dm.validate(test_df)
+
+
+def test_spring_change_of_wrong_length():
+    test_df = _make_day("spring")
+    test_df.iloc[-1, 1] = 48
+    with pytest.raises(
+        dm.DataValidationError,
+        match="The DataFrame contains a local day that has an incorrect number of periods as its length implies",
+    ):
+        assert dm.validate(test_df)
 
 
 def test_autumn_change():
-    autumn_day_periods = 50
     test_df = _make_day("autumn")
-    assert (
-        len(test_df.SETTLEMENT_PERIOD) == autumn_day_periods
-    )  # Check if 50 periods long
+    test_df = dm.validate(test_df)
     assert len(test_df["ts_utc"].unique()) == len(
         test_df["ts_utc"]
     )  # Check if all timestamps are unique
@@ -87,6 +102,16 @@ def test_autumn_change():
     assert test_df.ts_local[4] == pd.to_datetime("2024-10-27 01:00:00").tz_localize(
         "Europe/London", ambiguous=False
     )
+
+
+def test_autumn_change_of_wrong_length():
+    test_df = _make_day("autumn")
+    test_df = test_df[:-2]
+    with pytest.raises(
+        dm.DataValidationError,
+        match="The DataFrame contains a local day that has an incorrect number of periods as its length implies",
+    ):
+        assert dm.validate(test_df)
 
 
 def test_summer_offset():
@@ -154,6 +179,19 @@ def test_validate_unexpected_period_length():
     # Test unexpected number of Periods for normal day = 46
     test_df = _make_day("normal")
     test_df = test_df[:-2]
+    with pytest.raises(
+        dm.DataValidationError,
+        match=(
+            "The DataFrame contains a local day that has an incorrect number of periods as its length implies"
+        ),
+    ):
+        assert dm.validate(test_df)
+
+
+def test_validate_missing_middle_day():
+    # Test missing middle day (2024-01-02 removed)
+    test_df = _make_day("multi_day")
+    test_df = test_df.drop(test_df.index[48:96])
     with pytest.raises(
         dm.DataValidationError,
         match=(
@@ -259,7 +297,7 @@ def test_build_dataset(tmp_path):
     file_path = tmp_path / "demanddata_2024.csv"
     test_df = _make_day("normal")
     test_df["SETTLEMENT_DATE"] = test_df["SETTLEMENT_DATE"].dt.date
-    test_df.to_csv(file_path, index=True)
+    test_df.to_csv(file_path, index=False)
     assert file_path.exists()
     test_df = dm.build_dataset([file_path])
     expected_df = _make_day("normal")
@@ -305,8 +343,16 @@ def test_build_dataset_two_date_format_case(tmp_path):
     test_df_year_2["SETTLEMENT_DATE"] = test_df_year_2["SETTLEMENT_DATE"].dt.date
     test_df_year_2.to_csv(file_path_2, index=False)
     full_dataset = dm.build_dataset([file_path_1, file_path_2])
-    n_dates = full_dataset.select_dtypes(include=["datetime64[us, Europe/London]"])
-    assert len(n_dates["SETTLEMENT_DATE"].dt.strftime("%Y-%m-%d")) == len(full_dataset)
+    assert full_dataset["SETTLEMENT_DATE"][0] == pd.to_datetime(
+        "2023-12-31"
+    ).tz_localize(
+        "Europe/London"
+    )  # Check first row (1st file) is of expected datetime format
+    assert full_dataset["SETTLEMENT_DATE"][len(full_dataset) - 1] == pd.to_datetime(
+        "2024-01-01"
+    ).tz_localize(
+        "Europe/London"
+    )  # Check last row (2nd file) is of expected datetime format
     # Check if index is unqiue after build_dataset
     assert full_dataset.index.nunique() == len(full_dataset)
 
